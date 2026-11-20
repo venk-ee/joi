@@ -206,104 +206,84 @@ Raw binary frame sent via `websocket.send_bytes(...)`:
 
 ```
 joi/
-├── Dockerfile                     # Multi-stage production container build (uv-based)
-├── docker-compose.yml             # Single-command orchestration with volume mounts
-├── .dockerignore                  # Lean build context exclusions
 ├── pyproject.toml                 # uv package management, ruff, mypy, pytest configs
-├── .env.example                   # Strongly typed environment variable template
+├── .env                           # Local environment config (API keys, endpoints, models)
 ├── docs/                          # Architecture blueprints & technical documentation
-│   └── architecture_plan.md       # Master specification (v1.3)
+│   └── architecture_plan.md       # Master specification
 │
-├── models/                        # Host volume mount: Cached ONNX & speech models
-├── data/                          # Host volume mount: SQLite FTS5 database
+├── models/                        # Cached ONNX & speech models (kokoro-v1.0.onnx, voices-v1.0.bin)
+├── data/                          # SQLite FTS5 database
 │
-├── src/joi/                       # Production Python package (90% of codebase)
+├── src/joi/                       # Production Python package
 │   ├── __init__.py
-│   ├── main.py                    # Application factory (create_app) & lifespan hooks
 │   │
-│   ├── core/                      # Foundational cross-cutting utilities
-│   │   ├── config.py              # Pydantic BaseSettings (12-Factor App)
-│   │   ├── logging.py             # Structured JSON logger with trace/turn context
-│   │   └── exceptions.py          # Domain-specific exception hierarchy
+│   ├── audio/                     # Hardware & Stream Audio Abstraction (Dependency Injection)
+│   │   ├── __init__.py
+│   │   ├── base.py                # AudioSource & AudioSink Protocols
+│   │   ├── microphone.py          # HardwareMicrophone (sounddevice)
+│   │   ├── speaker.py             # HardwareSpeaker (sounddevice)
+│   │   └── mock.py                # MockAudioSource, BufferAudioSink & Wav adapters
 │   │
-│   ├── domain/                    # Pure business logic & contracts (Zero framework code)
-│   │   ├── models.py              # Core entities (TurnState, MemoryFact, EmotionTag)
-│   │   ├── protocols.py           # Abstract Protocols: LLMGateway, TTSEngine, STTEngine
-│   │   └── events.py              # Pydantic wire models (ClientEvent, ServerEvent)
+│   ├── speech/                    # Neural speech engines
+│   │   ├── __init__.py
+│   │   ├── stt.py                 # WhisperSTT (Faster-Whisper INT8 CPU + 16kHz resample + VAD)
+│   │   └── tts.py                 # KokoroTTS (Kokoro-82M ONNX + PCM16 normalization)
 │   │
-│   ├── services/                  # Application orchestrators & state machines
-│   │   ├── orchestrator.py        # Central turn coordinator (LLM + TTS + Visemes + Barge-in)
-│   │   ├── streaming_parser.py    # Tag-extraction & punctuation state machine
-│   │   └── memory_service.py      # SQLite FTS5 episodic storage & fact extraction
+│   ├── parser/                    # Real-time NLP streaming parsers
+│   │   ├── __init__.py
+│   │   └── chunker.py             # SentenceChunker (streaming boundary detection, decimal/abbr protection)
 │   │
-│   ├── infrastructure/            # Concrete hardware & external adapters
-│   │   ├── llm/
-│   │   │   └── openrouter_adapter.py   # OpenAI/OpenRouter SSE streaming client
-│   │   ├── speech/
-│   │   │   ├── kokoro_tts_adapter.py   # Kokoro ONNX model downloader & runner
-│   │   │   └── whisper_stt_adapter.py  # Faster-Whisper INT8 model runner
-│   │   └── persistence/
-│   │       └── sqlite_fts_repository.py # SQLite FTS5 database driver
+│   ├── llm/                       # LLM Gateway
+│   │   ├── __init__.py
+│   │   └── client.py              # LLMClient (AsyncOpenAI compatible, streaming tokens + cancellation)
 │   │
-│   └── api/                       # Ingress & presentation layer
-│       ├── dependencies.py        # FastAPI Dependency Injection wiring
-│       ├── routes/
-│       │   ├── health.py          # /healthz and /metrics endpoints
-│       │   └── websocket.py       # Full-duplex /ws connection handler & router
-│       └── desktop/
-│           └── overlay_app.py     # PySide6 transparent window desktop launcher
-│
-├── frontend/                      # Thin 3D Display Actuator (< 250 lines JS)
-│   ├── index.html                 # HTML5 canvas shell & WebXR bootstrap
-│   ├── style.css                  # Minimal transparent styling
-│   ├── js/
-│   │   ├── app.js                 # WS protocol & binary header parser
-│   │   ├── audio_controller.js    # Web Audio scheduler, AEC mic & client VAD
-│   │   ├── avatar.js              # Three.js VRM loader & AnimationMixer
-│   │   ├── shaders.js             # MToon Fresnel & scanline GLSL
-│   │   └── head_tracker.js        # MediaPipe Tasks 60 FPS camera lerp
-│   └── assets/                    # .vrm avatars and .vrma animation clips
+│   ├── pipeline/                  # Turn orchestration & event loop
+│   │   ├── __init__.py
+│   │   └── orchestrator.py        # VoiceOrchestrator (DI for audio, STT -> LLM -> Chunker -> TTS)
+│   │
+│   └── memory/                    # Episodic memory storage
+│       ├── __init__.py
+│       └── sqlite_fts.py          # SQLite FTS5 episodic storage & BM25 search
 │
 ├── tests/                         # Pytest test suite
-│   ├── conftest.py                # Test fixtures & mock LLM/TTS/STT providers
-│   ├── unit/                      # Unit tests (tag parser, state machine, audio header)
-│   │   ├── test_streaming_parser.py
-│   │   └── test_binary_protocol.py
-│   └── integration/               # Integration tests (full WebSocket turn loop)
-│       └── test_websocket_turn.py
+│   ├── test_sentence_chunker.py   # Chunker streaming & edge cases tests
+│   ├── test_llm_client.py         # LLM client streaming & cancellation mock tests
+│   └── recreate_edgecases/        # Audio artifact generator for audio/prosody evaluation
 │
 └── scripts/                       # Developer toolchain
-    ├── download_models.py         # Standalone model asset pre-fetcher
-    └── mock_client.py             # Headless Python terminal client for latency benchmarking
+    ├── download_models.sh         # Bash model asset pre-fetcher (kokoro onnx & voices)
+    └── chat_cli.py                # Interactive voice/text terminal companion
 ```
 
 ---
 
 ## 9. Phased Implementation Roadmap
 
-- [ ] **Phase 1: Domain Models, Protocols & Speech Infrastructure**
-  - Scaffold directory structure, `Dockerfile`, `docker-compose.yml`, and `pyproject.toml`.
-  - Implement `core/config.py`, `core/logging.py`, and `domain/protocols.py`.
-  - Implement `infrastructure/speech/kokoro_tts_adapter.py` (auto-download weights, warmup, cancellation token).
-  - Implement `infrastructure/speech/whisper_stt_adapter.py` (Faster-Whisper INT8 on CPU).
-  - Implement `services/streaming_parser.py` (tag-extraction state machine & sentence boundary buffer).
-  - Verify unit tests with `pytest`.
+- [x] **Phase 1: Neural Speech Foundation & NLP Streaming**
+  - [x] `scripts/download_models.sh` (cURL pre-fetcher for Kokoro ONNX weights & voice vectors).
+  - [x] `src/joi/speech/stt.py` (`WhisperSTT` Faster-Whisper INT8 on CPU with 16kHz linear resampling & VAD).
+  - [x] `src/joi/speech/tts.py` (`KokoroTTS` ONNX inference, float32-to-int16 PCM scaling).
+  - [x] `src/joi/parser/chunker.py` (`SentenceChunker` SRP streaming boundary detector with decimal & abbreviation protection).
+  - [x] `tests/test_sentence_chunker.py` & `tests/recreate_edgecases/` audio prosody tests.
 
-- [ ] **Phase 2: Turn Orchestration & WebSocket Hub**
-  - Implement `infrastructure/llm/openrouter_adapter.py` (BYOK OpenAI SSE client).
-  - Implement `services/orchestrator.py` (full-duplex lifecycle, barge-in, turn state).
-  - Implement `api/routes/websocket.py` and `api/dependencies.py`.
-  - Validate the complete voice loop using `scripts/mock_client.py`.
+- [x] **Phase 2: LLM Streaming Gateway & Cancellation**
+  - [x] `src/joi/llm/client.py` (`LLMClient` OpenAI-compatible async token streamer with barge-in `cancel_event`).
+  - [x] `tests/test_llm_client.py` (offline mock tests for normal streaming & cancellation).
 
-- [ ] **Phase 3: Thin 3D Canvas, Shaders & Audio Visemes**
-  - Scaffold `frontend/` with Three.js and `@pixiv/three-vrm`.
-  - Implement `audio_controller.js` for Web Audio scheduling and mic VAD uplink.
-  - Inject Fresnel glow and scanline GLSL into `MToonMaterial` via `onBeforeCompile`.
-  - Connect `AnimationMixer` to crossfade idle and seated animations on action tags.
+- [ ] **Phase 3: Audio Hardware Abstraction (Dependency Injection)**
+  - [ ] `src/joi/audio/base.py` (`AudioSource` and `AudioSink` Protocols).
+  - [ ] `src/joi/audio/mock.py` (`MockAudioSource`, `BufferAudioSink`, and WAV file adapters for testing).
+  - [ ] `src/joi/audio/speaker.py` & `microphone.py` (`sounddevice` hardware drivers for mic capture & speaker playback).
+  - [ ] `tests/test_audio_io.py` (unit tests verifying audio contracts).
 
-- [ ] **Phase 4: Docker Containerization, Desktop Overlay & WebXR**
-  - Verify `docker compose up --build` runs the complete headless hub cleanly.
-  - PC: Launch frameless transparent window with PySide6 connecting to the container.
-  - PC: Enable browser-based MediaPipe head tracking for 60 FPS parallax.
-  - Mobile: Enable WebXR hit-testing over Tailscale HTTPS for Android Chrome.
-  - Implement `services/memory_service.py` with SQLite FTS5 BM25 search.
+- [ ] **Phase 4: Turn Orchestrator & Live Voice Loop**
+  - [ ] `src/joi/pipeline/orchestrator.py` (`VoiceOrchestrator` combining AudioSource $\to$ STT $\to$ LLM $\to$ Chunker $\to$ TTS $\to$ AudioSink).
+  - [ ] Barge-in / interruption event loop handling.
+  - [ ] `scripts/chat_cli.py` (live voice & text CLI demo).
+
+- [ ] **Phase 5: Episodic Memory (SQLite FTS5)**
+  - [ ] `src/joi/memory/` episodic fact storage and BM25 search.
+
+- [ ] **Phase 6: Full-Duplex WebSockets, FastAPI & Thin Actuator**
+  - [ ] FastAPI `/ws` endpoint with binary audio stream protocol.
+  - [ ] Thin 3D display actuator (Three.js VRM, WebXR).
