@@ -1,10 +1,13 @@
 import asyncio
+import logging
 
 from joi.audio import AudioSink, AudioSource
 from joi.llm import LLMClient
-from joi.parser.chunker import SentenceChunker
+from joi.parser.chunker import SentenceChunker, sanitize_for_tts
 from joi.speech import KokoroTTS
 from joi.speech.stt import WhisperSTT
+
+logger = logging.getLogger(__name__)
 
 
 class PipelineOrchestrator:
@@ -29,7 +32,9 @@ class PipelineOrchestrator:
     async def run_turn(self) -> None:
         text = await self._listen()
         if not text:
+            logger.debug("[STT]: (no speech detected)")
             return
+        logger.info("[You]: %s", text)
         queue: asyncio.Queue[str | None] = asyncio.Queue()
         await asyncio.gather(
             self._stream_sentence(text, queue),
@@ -48,7 +53,11 @@ class PipelineOrchestrator:
             sentence = await queue.get()
             if sentence is None:
                 break
-            audio, sample_rate = await self.tts.synthesize(sentence)
+            spoken = sanitize_for_tts(sentence)
+            if not spoken:
+                continue
+            logger.info("[Joi]: %s", spoken)
+            audio, sample_rate = await self.tts.synthesize(spoken)
             if audio:
                 await self.sink.play(audio, sample_rate)
 

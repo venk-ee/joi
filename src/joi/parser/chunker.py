@@ -11,6 +11,15 @@ COMMON_ABBREVIATIONS_REGEX = re.compile(r"\b(" + "|".join(COMMON_ABBREVIATIONS) 
 
 PUNCTUATION_REGEX = re.compile(r"([.!?\n]+(?:\s+))")
 DECIMAL_REGEX = re.compile(r"\b\d+\.\d+\b")
+MARKDOWN_SYMBOLS_REGEX = re.compile(r"[*`#]+")
+MARKDOWN_UNDERSCORE_REGEX = re.compile(r"(?<!\w)_|_(?!\w)")
+
+
+def sanitize_for_tts(text: str) -> str:
+    """Strip markdown formatting characters so TTS does not read symbols aloud."""
+    cleaned = MARKDOWN_SYMBOLS_REGEX.sub("", text)
+    cleaned = MARKDOWN_UNDERSCORE_REGEX.sub("", cleaned)
+    return " ".join(cleaned.split())
 
 class SentenceChunker:
     def __init__(self) -> None:
