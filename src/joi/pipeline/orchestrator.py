@@ -40,7 +40,7 @@ class PipelineOrchestrator:
         audio, sample_rate = await self.source.record()
         if not audio:
             return ""
-        text = await asyncio.to_thread(self.stt.transcribe, audio, sample_rate)
+        text = await self.stt.transcribe(audio, sample_rate)
         return text.strip()
 
     async def _play_response(self, queue: asyncio.Queue[str | None]) -> None:
@@ -48,7 +48,7 @@ class PipelineOrchestrator:
             sentence = await queue.get()
             if sentence is None:
                 break
-            audio, sample_rate = await asyncio.to_thread(self.tts.synthesize, sentence)
+            audio, sample_rate = await self.tts.synthesize(sentence)
             if audio:
                 await self.sink.play(audio, sample_rate)
 

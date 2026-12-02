@@ -51,7 +51,7 @@ class FakeSTT:
         self.transcript = transcript
         self.calls: list[tuple[bytes, int]] = []
 
-    def transcribe(self, audio_data: bytes, sample_rate: int) -> str:
+    async def transcribe(self, audio_data: bytes, sample_rate: int) -> str:
         self.calls.append((audio_data, sample_rate))
         return self.transcript
 
@@ -75,7 +75,7 @@ class FakeTTS:
 
     SAMPLE_RATE = 24000
 
-    def synthesize(self, text: str, voice: str = "af_heart", speed: float = 1.0):
+    async def synthesize(self, text: str, voice: str = "af_heart", speed: float = 1.0):
         return f"audio:{text}".encode(), self.SAMPLE_RATE
 
 
@@ -185,7 +185,7 @@ async def test_stream_sentence_abbreviation_not_split() -> None:
 
 async def test_empty_tts_audio_is_not_played() -> None:
     class EmptyTTS(FakeTTS):
-        def synthesize(self, text: str, voice: str = "af_heart", speed: float = 1.0):
+        async def synthesize(self, text: str, voice: str = "af_heart", speed: float = 1.0):
             return b"", self.SAMPLE_RATE
 
     source = FakeSource(results=[(b"\x00" * 32, 16000)])
