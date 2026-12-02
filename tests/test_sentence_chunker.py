@@ -64,3 +64,29 @@ def test_sanitize_for_tts_strips_markdown_symbols() -> None:
 def test_sanitize_for_tts_preserves_snake_case_and_handles_empty() -> None:
     assert sanitize_for_tts("check my_var_name now") == "check my_var_name now"
     assert sanitize_for_tts("*** ``` ###") == ""
+
+
+def test_sanitize_for_tts_strips_links_urls_quotes_bullets_and_punctuation_only() -> None:
+    raw = "> - Check [this guide](https://example.com/docs) and ![img](https://x.com/a.png) ~~old~~ https://bare.url"
+    assert sanitize_for_tts(raw) == "Check this guide and img old"
+    assert sanitize_for_tts("---") == ""
+    assert sanitize_for_tts("...") == ""
+
+
+def test_chunker_preserves_numbered_lists_and_standalone_numbers() -> None:
+    chunker = SentenceChunker()
+    sentences = chunker.feed("1. First item\n2. Second item\n")
+    assert sentences == ["1. First item", "2. Second item"]
+
+    chunker2 = SentenceChunker()
+    sentences2 = chunker2.feed("I am number 1. Next sentence. ")
+    assert sentences2 == ["I am number 1.", "Next sentence."]
+
+
+def test_chunker_handles_quotes_parens_abbreviations_and_ellipsis() -> None:
+    chunker = SentenceChunker()
+    sentences = chunker.feed('He said "Hello!" Wait... is (Dr. Smith) in the U.S. today? ')
+    assert sentences == [
+        'He said "Hello!"',
+        "Wait... is (Dr. Smith) in the U.S. today?",
+    ]

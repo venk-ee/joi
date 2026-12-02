@@ -5,29 +5,49 @@ import kokoro_onnx
 import numpy as np
 import soundfile as sf
 
+from joi.parser.chunker import has_speakable_text, split_long_text
+
 KOKORO_MODELS_DIR = "models"
 KOKORO_MODEL_FILE = "kokoro-v1.0.onnx"
 KOKORO_VOICES_FILE = "voices-v1.0.bin"
 KOKORO_SAMPLE_RATE = 24000
+PCM16_MAX = 32767
+PCM16_MIN = -32768
+
 
 class KokoroTTS:
-    def __init__(self):
-        self._load_model()
+    def __init__(self, models_dir: str = KOKORO_MODELS_DIR):
+        self._load_model(models_dir)
 
     async def synthesize(self, text: str, voice: str = "af_heart", speed: float = 1.0) -> tuple[bytes, int]:
         return await asyncio.to_thread(self._run_inference, text, voice, speed)
 
-    def _load_model(self):
-        model_path = os.path.join(KOKORO_MODELS_DIR, KOKORO_MODEL_FILE)
-        voices_path = os.path.join(KOKORO_MODELS_DIR, KOKORO_VOICES_FILE)
+    def _load_model(self, models_dir: str) -> None:
+        model_path = os.path.join(models_dir, KOKORO_MODEL_FILE)
+        voices_path = os.path.join(models_dir, KOKORO_VOICES_FILE)
         self.model = kokoro_onnx.Kokoro(model_path, voices_path)
 
     def _run_inference(self, text: str, voice: str, speed: float) -> tuple[bytes, int]:
-        sample, sample_rate = self.model.create(text, voice, speed)
+        if not has_speakable_text(text):
+            return b"", KOKORO_SAMPLE_RATE
 
-        pulse_modulation = (sample * 32767).clip(-32768, 32767).astype(np.int16)
-        
-        return pulse_modulation.tobytes(), KOKORO_SAMPLE_RATE
+        pcm_chunks: list[np.ndarray] = []
+        out_sample_rate = KOKORO_SAMPLE_RATE
+
+        for chunk in split_long_text(text):
+            sample, sample_rate = self.model.create(chunk, voice, speed)
+            if sample is None or len(sample) == 0:
+                continue
+            if sample_rate:
+                out_sample_rate = sample_rate
+            pcm = (np.asarray(sample) * PCM16_MAX).clip(PCM16_MIN, PCM16_MAX).astype(np.int16)
+            pcm_chunks.append(pcm)
+
+        if not pcm_chunks:
+            return b"", out_sample_rate
+
+        combined = np.concatenate(pcm_chunks) if len(pcm_chunks) > 1 else pcm_chunks[0]
+        return combined.tobytes(), out_sample_rate
 
 
 

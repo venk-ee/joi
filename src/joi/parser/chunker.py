@@ -6,20 +6,64 @@ import re
 COMMON_ABBREVIATIONS = {
     "mr.", "mrs.", "ms.", "dr.", "prof.", "sr.", "jr.",
     "vs.", "etc.", "e.g.", "i.e.", "st.", "ave.", "gen.",
+    "u.s.", "u.k.", "a.m.", "p.m.", "ph.d.",
 }
-COMMON_ABBREVIATIONS_REGEX = re.compile(r"\b(" + "|".join(COMMON_ABBREVIATIONS) + r")\b")
 
-PUNCTUATION_REGEX = re.compile(r"([.!?\n]+(?:\s+))")
-DECIMAL_REGEX = re.compile(r"\b\d+\.\d+\b")
-MARKDOWN_SYMBOLS_REGEX = re.compile(r"[*`#]+")
-MARKDOWN_UNDERSCORE_REGEX = re.compile(r"(?<!\w)_|_(?!\w)")
+PUNCTUATION_REGEX = re.compile(r"""((?:[.!?]+['")\]”’]*\s+)|(?:\n+))""")
+HAS_ALNUM_REGEX = re.compile(r"[a-zA-Z0-9]")
+MAX_TTS_CHARS = 350
+CLAUSE_SEPARATORS = (", ", "; ", ": ", " - ", " ")
+
+_TTS_SANITIZE_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"!?\[([^\]]*)\]\([^)]+\)"), r"\1"),
+    (re.compile(r"https?://\S+"), ""),
+    (re.compile(r"(?m)^\s*[-_*]{3,}\s*$"), ""),
+    (re.compile(r"(?m)^(?:\s*(?:>+|-+)\s+)+"), ""),
+    (re.compile(r"[*`#~]+"), ""),
+    (re.compile(r"(?<!\w)_|_(?!\w)"), ""),
+)
+
+
+def has_speakable_text(text: str) -> bool:
+    """Return True if text contains at least one alphanumeric character."""
+    return bool(HAS_ALNUM_REGEX.search(text))
 
 
 def sanitize_for_tts(text: str) -> str:
-    """Strip markdown formatting characters so TTS does not read symbols aloud."""
-    cleaned = MARKDOWN_SYMBOLS_REGEX.sub("", text)
-    cleaned = MARKDOWN_UNDERSCORE_REGEX.sub("", cleaned)
-    return " ".join(cleaned.split())
+    """Strip markdown formatting and URLs so TTS does not read symbols aloud."""
+    cleaned = text
+    for pattern, replacement in _TTS_SANITIZE_RULES:
+        cleaned = pattern.sub(replacement, cleaned)
+    normalized = " ".join(cleaned.split())
+    return normalized if has_speakable_text(normalized) else ""
+
+
+def split_long_text(text: str, max_chars: int = MAX_TTS_CHARS) -> list[str]:
+    """Split text exceeding max_chars at clause or word boundaries."""
+    remaining = " ".join(text.split())
+    if len(remaining) <= max_chars:
+        return [remaining] if remaining else []
+
+    min_split_pos = max_chars // 3
+    chunks: list[str] = []
+    while len(remaining) > max_chars:
+        window = remaining[:max_chars]
+        split_at = -1
+        for sep in CLAUSE_SEPARATORS:
+            idx = window.rfind(sep)
+            if idx > min_split_pos:
+                split_at = idx + len(sep)
+                break
+        if split_at == -1:
+            split_at = max_chars
+        chunk = remaining[:split_at].strip()
+        if chunk:
+            chunks.append(chunk)
+        remaining = remaining[split_at:].strip()
+
+    if remaining:
+        chunks.append(remaining)
+    return chunks
 
 class SentenceChunker:
     def __init__(self) -> None:
@@ -39,7 +83,7 @@ class SentenceChunker:
             if self._is_false_boundary(candidate):
                 start_pos = match.end()
                 continue
-            if self._has_words(candidate):
+            if has_speakable_text(candidate):
                 sentences.append(candidate)
             
             self._buffer = self._buffer[match.end():].lstrip()
@@ -52,24 +96,32 @@ class SentenceChunker:
         remaining = self._buffer.strip()
         self._buffer = ""
         
-        return remaining if self._has_words(remaining) else None
+        return remaining if has_speakable_text(remaining) else None
 
     def _is_false_boundary(self, candidate: str) -> bool:
-        """Checks if the punctuation belongs to a decimal or an
-        abbreviation."""
-        return self._is_decimal(candidate) or self._is_abbreviation(candidate)
+        """Checks if punctuation belongs to a decimal, abbreviation, list marker, or ellipsis."""
+        return (
+            self._is_decimal(candidate)
+            or self._is_abbreviation(candidate)
+            or self._is_numbered_list(candidate)
+            or self._is_ellipsis(candidate)
+        )
 
     def _is_decimal(self, candidate: str) -> bool:
         return bool(re.search(r"\d+\.\d+$", candidate))
 
     def _is_abbreviation(self, candidate: str) -> bool:
         words = candidate.lower().split()
-        return bool(words and words[-1] in COMMON_ABBREVIATIONS)
+        if not words:
+            return False
+        last_word = words[-1].lstrip("(\"'[“‘")
+        return last_word in COMMON_ABBREVIATIONS
 
-    def _has_words(self, text: str) -> bool:
-        """Returns True if text contains at least one alphanumeric
-        character."""
-        return bool(re.search(r"[a-zA-Z0-9]", text))
+    def _is_numbered_list(self, candidate: str) -> bool:
+        return bool(re.search(r"(?:^|\n)\s*\d+\.$", candidate))
+
+    def _is_ellipsis(self, candidate: str) -> bool:
+        return candidate.endswith("...")
 
 if __name__ == "__main__":
     chunker = SentenceChunker()
